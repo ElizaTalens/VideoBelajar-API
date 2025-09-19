@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import Logo from "../components/Logo";
 import StatusTabs from "../components/StatusTabs";
 import SearchBox from "../components/SearchBox";
@@ -6,13 +6,16 @@ import OrderCard from "../components/OrderCard";
 import Pagination from "../components/Pagination";
 import Modal from "../components/Modal";
 import OrderForm from "../components/OrderForm";
-import { STATUSES, INITIAL_ORDERS } from "../data/orders";
 import { formatIDR } from "../utils/format";
 import SiteFooter from "../components/SiteFooter";
+import { ordersApi } from "../services/api/crud";
 
+const STATUSES = ["all", "pending", "success", "failed", "unpaid"]; 
 
 export default function OrdersPage() {
-  const [orders, setOrders] = useState(INITIAL_ORDERS); 
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   const [activeStatus, setActiveStatus] = useState("all");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -20,34 +23,55 @@ export default function OrdersPage() {
   const [editTarget, setEditTarget] = useState(null);
   const pageSize = 4;
 
+  useEffect(() => {
+    (async () => {
+      try {
+        setLoading(true);
+        const data = await ordersApi.list();
+        setOrders(data);
+      } catch (e) {
+        setError(e?.message || "Gagal memuat data");
+        console.error(e);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
   const filtered = useMemo(() => {
     const base = activeStatus === "all" ? orders : orders.filter(o => o.status === activeStatus);
     const q = query.trim().toLowerCase();
-    return q ? base.filter(o =>
-      o.title.toLowerCase().includes(q) || o.id.toLowerCase().includes(q)
-    ) : base;
+    return q
+      ? base.filter(o =>
+          o.title?.toLowerCase().includes(q) || String(o.id).toLowerCase().includes(q)
+        )
+      : base;
   }, [orders, activeStatus, query]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageItems = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  function addOrder(data) {
-    const id = (crypto?.randomUUID?.() || `INV-${Date.now()}`).toString();
-    setOrders(prev => [{ ...data, id }, ...prev]);
+  async function addOrder(data) {
+    const created = await ordersApi.create({
+      ...data,
+      paidAt: data?.paidAt ?? new Date().toISOString(),
+    });
+    setOrders(prev => [created, ...prev]);
     setPage(1);
   }
 
-  function updateOrder(id, patch) {
-    setOrders(prev => prev.map(o => (o.id === id ? { ...o, ...patch } : o)));
+  async function updateOrder(id, patch) {
+    const updated = await ordersApi.update(id, patch);
+    setOrders(prev => prev.map(o => (String(o.id) === String(id) ? updated : o)));
   }
 
-  function deleteOrder(id) {
-    setOrders(prev => prev.filter(o => o.id !== id));
+  async function deleteOrder(id) {
+    await ordersApi.remove(id);
+    setOrders(prev => prev.filter(o => String(o.id) !== String(id)));
   }
 
   return (
     <div className="min-h-screen bg-[#fbfbfb] text-slate-800">
-      {/* Top bar */}
       <header className="border-b bg-white">
         <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
           <Logo className="h-6 w-auto" />
@@ -59,12 +83,10 @@ export default function OrdersPage() {
       </header>
 
       <main className="mx-auto max-w-6xl px-6 py-6 grid grid-cols-12 gap-6">
-        {/* Sidebar kiri */}
         <aside className="col-span-12 md:col-span-3">
           <div className="rounded-2xl border bg-white p-4 shadow-sm">
             <div className="font-semibold">Daftar Pesanan</div>
             <p className="text-sm text-slate-500">Informasi terperinci mengenai pembelian</p>
-
             <nav className="mt-4 space-y-2">
               <button className="w-full rounded-xl border px-3 py-2 text-left hover:bg-slate-50">Profil Saya</button>
               <button className="w-full rounded-xl border px-3 py-2 text-left hover:bg-slate-50">Kelas Saya</button>
@@ -73,17 +95,14 @@ export default function OrdersPage() {
           </div>
         </aside>
 
-        {/* Konten kanan */}
         <section className="col-span-12 md:col-span-9">
           <div className="rounded-2xl border bg-white p-4 shadow-sm">
-            {/* Tabs status (CHILD) */}
             <StatusTabs
               active={activeStatus}
               statuses={STATUSES}
               onChange={(key) => { setActiveStatus(key); setPage(1); }}
             />
 
-            {/* Search + Urutkan + Action */}
             <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex w-full items-center gap-2 sm:w-auto">
                 <SearchBox value={query} onChange={setQuery} placeholder="Cari Kelas" />
@@ -105,9 +124,10 @@ export default function OrdersPage() {
               </button>
             </div>
 
-            {/* List Kartu Pesanan */}
             <div className="mt-4 space-y-3">
-              {pageItems.map((order) => (
+              {loading && <div>Memuat…</div>}
+              {error && <div className="text-red-600">Error: {error}</div>}
+              {!loading && !error && pageItems.map((order) => (
                 <OrderCard
                   key={order.id}
                   order={order}
@@ -116,20 +136,18 @@ export default function OrdersPage() {
                   onDelete={() => deleteOrder(order.id)}
                 />
               ))}
-              {pageItems.length === 0 && (
+              {!loading && !error && pageItems.length === 0 && (
                 <div className="rounded-xl border border-dashed p-8 text-center text-slate-500">
                   Tidak ada data.
                 </div>
               )}
             </div>
 
-            {/* Pagination */}
             <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
           </div>
         </section>
       </main>
 
-      {/* Modal Form (CHILD) */}
       {showForm && (
         <Modal onClose={() => setShowForm(false)}>
           <OrderForm
@@ -144,7 +162,6 @@ export default function OrdersPage() {
         </Modal>
       )}
 
-      {/* Footer ringkas */}
       <SiteFooter />
     </div>
   );
