@@ -1,4 +1,6 @@
 import React, { useMemo, useState, useEffect } from "react";
+import { useDispatch, useSelector } from "react-redux";
+
 import Logo from "../components/Logo";
 import StatusTabs from "../components/StatusTabs";
 import SearchBox from "../components/SearchBox";
@@ -8,36 +10,61 @@ import Modal from "../components/Modal";
 import OrderForm from "../components/OrderForm";
 import { formatIDR } from "../utils/format";
 import SiteFooter from "../components/SiteFooter";
-import { ordersApi } from "../services/api/crud";
 
-const STATUSES = ["all", "pending", "success", "failed", "unpaid"]; 
+import { ordersApi } from "../services/api/crud";
+import {
+  setLoading, setError, setOrders,
+  addOrder as addOrderAct,
+  updateOrder as updateOrderAct,
+  removeOrder as removeOrderAct,
+} from "../store/redux/ordersSlice";
+
+// Boleh tetap array string jika StatusTabs kamu memang expect string[]
+const STATUSES = ["all", "pending", "success", "failed", "unpaid"];
 
 export default function OrdersPage() {
-  const [orders, setOrders] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  // ===== Redux state =====
+  const dispatch = useDispatch();
+  const orders  = useSelector(s => s.orders.list);
+  const loading = useSelector(s => s.orders.loading);
+  const error   = useSelector(s => s.orders.error);
+
+  // ===== Local UI state =====
   const [activeStatus, setActiveStatus] = useState("all");
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
-  const [showForm, setShowForm] = useState(false);
-  const [editTarget, setEditTarget] = useState(null);
+  const [query, setQuery]               = useState("");
+  const [page, setPage]                 = useState(1);
+  const [showForm, setShowForm]         = useState(false);
+  const [editTarget, setEditTarget]     = useState(null);
   const pageSize = 4;
 
+  // Load & re-load data dari API (Step 4)
   useEffect(() => {
     (async () => {
       try {
-        setLoading(true);
-        const data = await ordersApi.list();
-        setOrders(data);
+        dispatch(setLoading(true));
+        dispatch(setError(null));
+
+        const params = {};
+        if (activeStatus && activeStatus !== "all") params.status = activeStatus;
+        if (query?.trim()) params.q = query.trim();
+
+        const data = await ordersApi.list(params);
+        dispatch(setOrders(data));
       } catch (e) {
-        setError(e?.message || "Gagal memuat data");
         console.error(e);
+        dispatch(setError(e?.message || "Gagal memuat data"));
       } finally {
-        setLoading(false);
+        dispatch(setLoading(false));
       }
     })();
-  }, []);
+  }, [activeStatus, query, dispatch]);
 
+  // Reset ke page 1 saat filter berubah
+  useEffect(() => {
+    setPage(1);
+  }, [activeStatus, query]);
+
+  // Filter & pagination sisi FE (fallback aman)
   const filtered = useMemo(() => {
     const base = activeStatus === "all" ? orders : orders.filter(o => o.status === activeStatus);
     const q = query.trim().toLowerCase();
@@ -49,25 +76,29 @@ export default function OrdersPage() {
   }, [orders, activeStatus, query]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
   const pageItems = filtered.slice((page - 1) * pageSize, page * pageSize);
 
+  // ===== CRUD (Step 4) — update Redux dari respons API =====
   async function addOrder(data) {
     const created = await ordersApi.create({
       ...data,
       paidAt: data?.paidAt ?? new Date().toISOString(),
     });
-    setOrders(prev => [created, ...prev]);
+    dispatch(addOrderAct(created));
     setPage(1);
   }
 
   async function updateOrder(id, patch) {
     const updated = await ordersApi.update(id, patch);
-    setOrders(prev => prev.map(o => (String(o.id) === String(id) ? updated : o)));
+    dispatch(updateOrderAct(updated));
   }
 
   async function deleteOrder(id) {
     await ordersApi.remove(id);
-    setOrders(prev => prev.filter(o => String(o.id) !== String(id)));
+    dispatch(removeOrderAct(id));
   }
 
   return (
@@ -99,7 +130,7 @@ export default function OrdersPage() {
           <div className="rounded-2xl border bg-white p-4 shadow-sm">
             <StatusTabs
               active={activeStatus}
-              statuses={STATUSES}
+              statuses={STATUSES} // string[]
               onChange={(key) => { setActiveStatus(key); setPage(1); }}
             />
 
@@ -153,9 +184,9 @@ export default function OrdersPage() {
           <OrderForm
             initial={editTarget}
             onCancel={() => setShowForm(false)}
-            onSubmit={(payload) => {
-              if (editTarget) updateOrder(editTarget.id, payload);
-              else addOrder(payload);
+            onSubmit={async (payload) => {
+              if (editTarget) await updateOrder(editTarget.id, payload);
+              else await addOrder(payload);
               setShowForm(false);
             }}
           />

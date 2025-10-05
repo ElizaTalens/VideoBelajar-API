@@ -8,5 +8,4 @@ export const crud = (resource) => ({
   remove:(id)           => client.delete(`/${resource}/${id}`).then(r => r.data),
 });
 
-// Contoh instance khusus:
 export const ordersApi = crud("orders");

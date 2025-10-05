@@ -1,8 +1,12 @@
+import { ordersApi } from "../services/api/crud"; 
+const STATUS_KEYS = ["all", "pending", "success", "failed", "unpaid"];
+
 export const STATUSES = [
   { key: "all",     label: "Semua Pesanan" },
   { key: "pending", label: "Menunggu" },
   { key: "success", label: "Berhasil" },
   { key: "failed",  label: "Gagal" },
+  { key: "unpaid",  label: "Belum Dibayar" },
 ];
 
 export const INITIAL_ORDERS = [
